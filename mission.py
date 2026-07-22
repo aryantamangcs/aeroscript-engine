@@ -27,7 +27,7 @@ class DroneAgent:
     """
 
     def __init__(self, drone_id):
-        self.drone_id = int(drone_id)
+        self.drone_id = str(drone_id)
         self.current_status = "IDLE"
         self.x = 0.0
         self.y = 0.0
@@ -62,7 +62,7 @@ class DroneAgent:
         """Record a gossip heartbeat from another drone."""
         try:
             p = json.loads(peer_json)
-            pid = int(p["drone_id"])
+            pid = str(p["drone_id"])
             if pid == self.drone_id:
                 return  # ignore our own looped-back multicast
             self.peers[pid] = {

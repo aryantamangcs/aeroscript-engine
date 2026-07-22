@@ -1,0 +1,27 @@
+"use client";
+
+import React from "react";
+import Link from "next/link";
+import { APP_NAME } from "@/core/config/constants";
+import { Footer } from "@/shared/components/navigation";
+import { RegisterSection } from "../components/sections";
+
+export const RegisterView: React.FC = () => {
+  return (
+    <div className="min-h-screen flex flex-col bg-gray-50 dark:bg-slate-950 font-sans">
+      <header className="w-full bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 py-4 px-8">
+        <div className="max-w-7xl mx-auto">
+          <Link href="/login" className="text-xl font-bold text-blue-700 dark:text-blue-500 tracking-tight">
+            {APP_NAME}
+          </Link>
+        </div>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center p-6">
+        <RegisterSection />
+      </main>
+
+      <Footer />
+    </div>
+  );
+};

@@ -35,7 +35,8 @@ AREA = {"min_x": -6.0, "max_x": 6.0, "min_y": -4.0, "max_y": 4.0}
 # --------------------------------------------------------------------------- #
 def make_swarm(ids, area):
     """Spawn drones at the origin and hand them all the same mission area."""
-    ds = {i: DroneAgent(i) for i in ids}
+    str_ids = [str(i) for i in ids]
+    ds = {sid: DroneAgent(sid) for sid in str_ids}
     for d in ds.values():
         d.x, d.y = 0.0, 0.0
         d.process_gcs_command(json.dumps({"action": "START_MISSION", "area": area}))
@@ -107,7 +108,7 @@ def has_gap(regions, area, nx=60, ny=40):
 def test_single_drone_sweeps_whole_tile_before_covered():
     """A lone drone must traverse its full lawnmower, not flip to COVERED on
     arrival at the tile."""
-    d = DroneAgent(1)
+    d = DroneAgent("1")
     d.x, d.y = 0.0, 0.0
     d.process_gcs_command(
         json.dumps({"action": "START_MISSION", "area": {"min_x": 3, "max_x": 8.5, "min_y": 1, "max_y": 4}})
@@ -123,7 +124,7 @@ def test_single_drone_sweeps_whole_tile_before_covered():
 def test_drone_resuming_from_far_end_still_covers_fully():
     """Starting next to the far end of the route must reverse and sweep all of
     it, not finish in a couple of ticks."""
-    d = DroneAgent(1)
+    d = DroneAgent("1")
     area = {"min_x": 3, "max_x": 8.5, "min_y": 1, "max_y": 4}
     d.x, d.y = 8.0, 1.0  # right next to the un-reversed route's last waypoint
     d.process_gcs_command(json.dumps({"action": "START_MISSION", "area": area}))
@@ -138,7 +139,7 @@ def test_drone_resuming_from_far_end_still_covers_fully():
 def test_lawnmower_tiles_full_width_no_edge_gap():
     """Lane strips must tile the entire tile width even when it isn't a clean
     multiple of LANE_SPACING."""
-    d = DroneAgent(1)
+    d = DroneAgent("1")
     min_x, max_x = 0.0, 2.5  # not a multiple of LANE_SPACING (1.0)
     path = d._build_lawnmower(min_x, max_x, 0.0, 2.0)
     lanes = sorted({x for x, _ in path})
@@ -156,7 +157,7 @@ def test_all_drones_agree_on_partition():
     ds = make_swarm([1, 2, 3, 4], AREA)
     run_until(ds, all_covered)
     plans = [
-        {k: tuple(round(v, 6) for v in t) for k, t in d.plan.items()} for d in ds.values()
+        {k: tuple(round(float(v), 6) for v in t) for k, t in d.plan.items()} for d in ds.values()
     ]
     assert all(p == plans[0] for p in plans)
 
@@ -178,7 +179,7 @@ def test_kill_middle_drone_only_neighbor_resumes():
     run_until(ds, all_covered)
     original = {i: d.plan[i] for i, d in ds.items()}
 
-    kill(ds, 2)
+    kill(ds, "2")
 
     resumed = set()
     t = 0
@@ -209,7 +210,7 @@ def test_three_done_one_killed_no_full_reset():
     # run until at least 3 are covered
     run_until(ds, lambda d: sum(x.current_status == "COVERED" for x in d.values()) >= 3)
     still_working = [i for i, d in ds.items() if d.current_status != "COVERED"]
-    victim = still_working[0] if still_working else 4
+    victim = still_working[0] if still_working else "4"
     covered_before = {i for i, d in ds.items() if d.current_status == "COVERED"}
 
     kill(ds, victim)
@@ -237,7 +238,7 @@ def test_two_drones_one_dies_survivor_covers_all():
     small = {"min_x": -4.0, "max_x": 4.0, "min_y": -2.0, "max_y": 2.0}
     ds = make_swarm([1, 2], small)
     run_until(ds, all_covered)
-    kill(ds, 2)
+    kill(ds, "2")
     t = 0
     while t < 40000:
         gossip_round(ds)
@@ -254,12 +255,12 @@ def test_telemetry_reports_owned_tiles_with_covered_flags():
     ds = make_swarm([1, 2, 3, 4], AREA)
     run_until(ds, all_covered)
 
-    pkt = json.loads(ds[1].generate_telemetry_packet(1))
+    pkt = json.loads(ds["1"].generate_telemetry_packet(1))
     assert pkt["status"] == "COVERED"
     assert len(pkt["tiles"]) == 1
     assert pkt["tiles"][0]["covered"] is True
 
-    kill(ds, 2)
+    kill(ds, "2")
     t = 0
     while t < 80000:
         gossip_round(ds)

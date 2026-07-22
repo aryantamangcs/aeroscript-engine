@@ -142,17 +142,17 @@ fn point_in_tile(px: f64, py: f64, tile: &TileBounds) -> bool {
 }
 
 /// Palette per drone, keyed by position in the sorted live-id list.
-fn palettes_for(ids: &[u32]) -> HashMap<u32, DronePalette> {
+fn palettes_for(ids: &[String]) -> HashMap<String, DronePalette> {
     ids.iter()
         .enumerate()
-        .map(|(i, &id)| (id, DRONE_PALETTES[i % DRONE_PALETTES.len()]))
+        .map(|(i, id)| (id.clone(), DRONE_PALETTES[i % DRONE_PALETTES.len()]))
         .collect()
 }
 
 /// A gossip heartbeat broadcast by a drone.
 #[derive(Debug, Deserialize)]
 struct GossipPacket {
-    drone_id: u32,
+    drone_id: String,
     x: f64,
     y: f64,
     status: String,
@@ -218,7 +218,7 @@ impl OwnedTile {
 
 #[derive(Debug, Deserialize, Clone)]
 struct TelemetryPacket {
-    drone_id: u32,
+    drone_id: String,
     #[allow(dead_code)]
     tick: u32,
     position: Position,
@@ -325,9 +325,9 @@ struct PlannerState {
     selection_start: Option<(f64, f64)>,
     selection_end: Option<(f64, f64)>,
     has_selection: bool,
-    active_ids: Vec<u32>,
+    active_ids: Vec<String>,
     // Drones already tasked with the current mission area.
-    started: HashSet<u32>,
+    started: HashSet<String>,
     // Set when the operator stops/resets so the main loop can broadcast HOLD.
     pending_stop: bool,
     // Set once every tasked drone reports COVERED — the mission is finished.
@@ -350,7 +350,7 @@ impl PlannerState {
         }
     }
 
-    fn update(&mut self, active_ids: Vec<u32>) {
+    fn update(&mut self, active_ids: Vec<String>) {
         if self.active_ids != active_ids {
             self.active_ids = active_ids;
             if self.active_ids.is_empty() && self.running {
@@ -463,7 +463,7 @@ impl PlannerState {
 }
 
 struct AppState {
-    records: HashMap<u32, TelemetryRecord>,
+    records: HashMap<String, TelemetryRecord>,
     events: VecDeque<String>,
     gossip_messages: VecDeque<String>,
     planner: PlannerState,
@@ -504,20 +504,20 @@ impl AppState {
     }
 
     /// Drone ids whose telemetry arrived within the freshness window, sorted.
-    fn active_ids(&self) -> Vec<u32> {
-        let mut ids: Vec<u32> = self
+    fn active_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
             .records
             .iter()
             .filter(|(_, rec)| rec.last_seen.elapsed() < DRONE_TIMEOUT)
-            .map(|(id, _)| *id)
+            .map(|(id, _)| id.clone())
             .collect();
-        ids.sort_unstable();
+        ids.sort();
         ids
     }
 }
 
 fn main() -> io::Result<()> {
-    let socket = UdpSocket::bind("127.0.0.1:4000")?;
+    let socket = UdpSocket::bind("0.0.0.0:4000")?;
     socket.set_nonblocking(true)?;
 
     let gossip = gossip_socket().expect("Error: failed to bind gossip multicast socket");
@@ -557,7 +557,7 @@ fn run_app(
                     match serde_json::from_slice::<TelemetryPacket>(raw_json) {
                         Ok(packet) => {
                             let point = (packet.position.x as f64, packet.position.y as f64);
-                            let entry = state.records.entry(packet.drone_id).or_insert_with(|| {
+                            let entry = state.records.entry(packet.drone_id.clone()).or_insert_with(|| {
                                 TelemetryRecord {
                                     packet: packet.clone(),
                                     last_seen: Instant::now(),
@@ -647,11 +647,11 @@ fn run_app(
         // among themselves over gossip; the GCS only supplies the area + go.
         if state.planner.running {
             let area = state.planner.area;
-            let to_start: Vec<u32> = state
+            let to_start: Vec<String> = state
                 .planner
                 .active_ids
                 .iter()
-                .copied()
+                .cloned()
                 .filter(|id| !state.planner.started.contains(id))
                 .collect();
 
@@ -664,7 +664,7 @@ fn run_app(
                     let addr = record.addr;
                     if let Ok(bytes) = serde_json::to_string(&cmd) {
                         if socket.send_to(bytes.as_bytes(), addr).is_ok() {
-                            state.planner.started.insert(id);
+                            state.planner.started.insert(id.clone());
                             if let Some(record) = state.records.get_mut(&id) {
                                 record.last_command = Some("START_MISSION".to_string());
                             }

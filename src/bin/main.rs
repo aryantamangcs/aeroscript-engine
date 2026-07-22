@@ -8,18 +8,19 @@ use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::{ffi, fs, thread};
 
-// Multicast "gossip bus" shared by all drone processes on this host.
-const GOSSIP_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 42, 99);
-const GOSSIP_PORT: u16 = 5007;
+/// Read an env var with a fallback default.
+fn env_or(key: &str, default: &str) -> String {
+    std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
 
 /// Build the multicast socket every drone uses to gossip with its peers.
-fn gossip_socket() -> std::io::Result<UdpSocket> {
+fn gossip_socket(group: Ipv4Addr, port: u16) -> std::io::Result<UdpSocket> {
     let sock = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     sock.set_reuse_address(true)?;
-    let bind_addr: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), GOSSIP_PORT);
+    let bind_addr: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
     sock.bind(&bind_addr.into())?;
     // Join the group on loopback so co-located drone processes hear each other.
-    sock.join_multicast_v4(&GOSSIP_GROUP, &Ipv4Addr::LOCALHOST)?;
+    sock.join_multicast_v4(&group, &Ipv4Addr::LOCALHOST)?;
     sock.set_multicast_if_v4(&Ipv4Addr::LOCALHOST)?;
     sock.set_multicast_loop_v4(true)?;
     sock.set_multicast_ttl_v4(1)?;
@@ -27,40 +28,59 @@ fn gossip_socket() -> std::io::Result<UdpSocket> {
     Ok(sock.into())
 }
 
+fn parse_ipv4(s: &str) -> Ipv4Addr {
+    s.parse::<Ipv4Addr>().unwrap_or_else(|_| {
+        eprintln!("Warning: invalid IPv4 '{}', falling back to 0.0.0.0", s);
+        Ipv4Addr::UNSPECIFIED
+    })
+}
+
 fn main() -> PyResult<()> {
     let args: Vec<String> = args().collect();
 
-    let drone_id: u32 = args
+    let drone_id: String = args
         .get(1)
         .expect("Error: Please provide a unique drone id")
+        .clone();
+
+    // ── Configurable via environment variables ──
+    let gcs_addr = env_or("DRONE_GCS_ADDR", "127.0.0.1:4000");
+    let gossip_ip = parse_ipv4(&env_or("DRONE_GOSSIP_IP", "239.255.42.99"));
+    let gossip_port: u16 = env_or("DRONE_GOSSIP_PORT", "5007")
         .parse()
-        .unwrap();
+        .unwrap_or(5007);
+
+    eprintln!(
+        "[{}] config: gcs={}, gossip={}:{}",
+        drone_id, gcs_addr, gossip_ip, gossip_port
+    );
 
     // Telemetry / command link to the GCS.
-    let socket = UdpSocket::bind("127.0.0.1:0").expect("Failed to bind the port");
+    let socket = UdpSocket::bind("0.0.0.0:0").expect("Failed to bind the port");
     socket
         .set_nonblocking(true)
         .expect("Error: Error while setting socket non blocking");
 
     // Peer-to-peer gossip link shared with the other drones.
-    let gossip = gossip_socket().expect("Error: failed to set up gossip multicast socket");
-    let gossip_target: SocketAddr = SocketAddr::new(IpAddr::V4(GOSSIP_GROUP), GOSSIP_PORT);
+    let gossip = gossip_socket(gossip_ip, gossip_port)
+        .expect("Error: failed to set up gossip multicast socket");
+    let gossip_target: SocketAddr = SocketAddr::new(IpAddr::V4(gossip_ip), gossip_port);
 
-    let gcs_add = "127.0.0.1:4000";
-
-    let script = fs::read_to_string("mission.py").expect("Error: File Not found");
+    let script = fs::read_to_string("mission.py").expect("Error: mission.py not found in CWD");
 
     Python::attach(|py| {
         let code = ffi::CString::new(script).unwrap();
 
         let app = PyModule::from_code(py, code.as_c_str(), c_str!("mission"), c_str!("mission.py"));
         let drone_agent_class = app?.getattr("DroneAgent")?;
-        let drone_agent_instance: Py<PyAny> = drone_agent_class.call1((drone_id,))?.into();
+        let drone_agent_instance: Py<PyAny> = drone_agent_class.call1((drone_id.clone(),))?.into();
 
         println!(
             "Drone Node {} online. Gossiping with peers, awaiting mission from GCS...",
             drone_id
         );
+
+
 
         let mut buffer = [0u8; 1024];
         let mut gossip_buf = [0u8; 1024];
@@ -109,7 +129,7 @@ fn main() -> PyResult<()> {
             let json_packet: String = drone_agent_instance
                 .call_method1(py, "step", (tick,))?
                 .extract(py)?;
-            let _ = socket.send_to(json_packet.as_bytes(), gcs_add);
+            let _ = socket.send_to(json_packet.as_bytes(), &gcs_addr);
 
             // 4) Broadcast our own state to peers.
             let gossip_packet: String = drone_agent_instance
